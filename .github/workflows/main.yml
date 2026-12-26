@@ -1,0 +1,66 @@
+name: Build APK
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Find the app files
+        run: |
+          set -e
+          rm -rf /tmp/in build; mkdir -p /tmp/in build/www
+          cp -r . /tmp/in/repo 2>/dev/null || true
+          find /tmp/in/repo -maxdepth 3 -iname '*.zip' | sort | while read -r z; do
+            unzip -oq "$z" -d "/tmp/in/zip-$(basename "$z" .zip)"
+          done
+          INDEX=$(find /tmp/in -name index.html -not -path '*/node_modules/*' -not -path '*/.git/*' | sort | head -n 1)
+          if [ -z "$INDEX" ]; then
+            echo "::error::No index.html found. Upload rewind-palace-video.zip to the repository."
+            exit 1
+          fi
+          echo "Using $INDEX"
+          cp -r "$(dirname "$INDEX")/." build/www/
+          rm -rf build/www/.git build/www/.github build/www/build
+      - name: Create Android project
+        working-directory: build
+        run: |
+          echo '{"name":"rewind","version":"1.0.0","private":true}' > package.json
+          echo '{"appId":"com.rewindpalace.video","appName":"Rewind Palace Video","webDir":"www"}' > capacitor.config.json
+          npm install @capacitor/core@8 @capacitor/android@8
+          npm install -D @capacitor/cli@8
+          npx cap add android
+      - name: Set app icon
+        working-directory: build
+        run: |
+          if [ -f www/icon-512.png ]; then
+            RES=android/app/src/main/res
+            rm -rf $RES/mipmap-anydpi-v26
+            for d in $RES/mipmap-*dpi; do
+              cp www/icon-512.png $d/ic_launcher.png
+              cp www/icon-512.png $d/ic_launcher_round.png
+            done
+          fi
+      - name: Build APK
+        working-directory: build/android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug
+      - uses: actions/upload-artifact@v6
+        with:
+          name: rewind-palace-apk
+          path: build/android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
